@@ -15,6 +15,8 @@ export interface ConnectionState {
     signalApiAvailable: boolean;
     signalQrImage: string | null;
     whatsappQr: string | null;
+    whatsappPairingCode: string | null;
+    whatsappPairingError: string | null;
 }
 
 function App() {
@@ -25,7 +27,9 @@ function App() {
         signalNumber: null,
         signalApiAvailable: false,
         signalQrImage: null,
-        whatsappQr: null
+        whatsappQr: null,
+        whatsappPairingCode: null,
+        whatsappPairingError: null
     });
 
     const isAnyPlatformReady = connectionState.whatsapp || connectionState.signal;
@@ -43,7 +47,9 @@ function App() {
                 signalNumber: null,
                 signalApiAvailable: false,
                 signalQrImage: null,
-                whatsappQr: null
+                whatsappQr: null,
+                whatsappPairingCode: null,
+                whatsappPairingError: null
             });
         }
 
@@ -54,6 +60,15 @@ function App() {
         function onWhatsAppQr(qr: string) {
             console.log('[WHATSAPP] Received QR code');
             setConnectionState(prev => ({ ...prev, whatsappQr: qr }));
+        }
+
+        function onWhatsAppPairingCode(code: string) {
+            console.log('[WHATSAPP] Received pairing code');
+            setConnectionState(prev => ({ ...prev, whatsappPairingCode: code, whatsappPairingError: null }));
+        }
+
+        function onWhatsAppPairingError(data: { message: string }) {
+            setConnectionState(prev => ({ ...prev, whatsappPairingCode: null, whatsappPairingError: data.message }));
         }
 
         function onSignalConnectionOpen(data: { number: string }) {
@@ -84,6 +99,8 @@ function App() {
         socket.on('connect', onConnect);
         socket.on('disconnect', onDisconnect);
         socket.on('qr', onWhatsAppQr);
+        socket.on('pairing-code', onWhatsAppPairingCode);
+        socket.on('pairing-code-error', onWhatsAppPairingError);
         socket.on('connection-open', onWhatsAppConnectionOpen);
         socket.on('signal-connection-open', onSignalConnectionOpen);
         socket.on('signal-disconnected', onSignalDisconnected);
@@ -99,6 +116,8 @@ function App() {
             socket.off('connect', onConnect);
             socket.off('disconnect', onDisconnect);
             socket.off('qr', onWhatsAppQr);
+            socket.off('pairing-code', onWhatsAppPairingCode);
+            socket.off('pairing-code-error', onWhatsAppPairingError);
             socket.off('connection-open', onWhatsAppConnectionOpen);
             socket.off('signal-connection-open', onSignalConnectionOpen);
             socket.off('signal-disconnected', onSignalDisconnected);

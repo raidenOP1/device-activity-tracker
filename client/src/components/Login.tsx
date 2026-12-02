@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { ConnectionState } from '../App';
+import { ConnectionState, socket } from '../App';
 import { CheckCircle } from 'lucide-react';
 
 interface LoginProps {
@@ -8,6 +8,14 @@ interface LoginProps {
 }
 
 export function Login({ connectionState }: LoginProps) {
+    const [linkMode, setLinkMode] = useState<'qr' | 'code'>('qr');
+    const [phoneInput, setPhoneInput] = useState('');
+
+    const requestPairingCode = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!phoneInput.trim()) return;
+        socket.emit('request-pairing-code', phoneInput.trim());
+    };
 
     return (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -26,18 +34,74 @@ export function Login({ connectionState }: LoginProps) {
                     </div>
                 ) : (
                     <>
-                        <div className="bg-gray-50 p-4 rounded-lg mb-6">
-                            {connectionState.whatsappQr ? (
-                                <QRCodeSVG value={connectionState.whatsappQr} size={256} />
-                            ) : (
-                                <div className="w-64 h-64 flex items-center justify-center text-gray-400">
-                                    Waiting for QR Code...
-                                </div>
-                            )}
+                        <div className="flex gap-2 mb-4 text-sm">
+                            <button
+                                onClick={() => setLinkMode('qr')}
+                                className={`px-3 py-1.5 rounded-full border ${linkMode === 'qr' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300'}`}
+                            >
+                                Scan QR code
+                            </button>
+                            <button
+                                onClick={() => setLinkMode('code')}
+                                className={`px-3 py-1.5 rounded-full border ${linkMode === 'code' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-300'}`}
+                            >
+                                Link with phone number
+                            </button>
                         </div>
-                        <p className="text-gray-600 text-center max-w-md">
-                            Open WhatsApp on your phone, go to Settings {'>'} Linked Devices, and scan the QR code to connect.
-                        </p>
+
+                        {linkMode === 'qr' ? (
+                            <>
+                                <div className="bg-gray-50 p-4 rounded-lg mb-6">
+                                    {connectionState.whatsappQr ? (
+                                        <QRCodeSVG value={connectionState.whatsappQr} size={256} />
+                                    ) : (
+                                        <div className="w-64 h-64 flex items-center justify-center text-gray-400">
+                                            Waiting for QR Code...
+                                        </div>
+                                    )}
+                                </div>
+                                <p className="text-gray-600 text-center max-w-md">
+                                    Open WhatsApp on your phone, go to Settings {'>'} Linked Devices, and scan the QR code to connect.
+                                </p>
+                            </>
+                        ) : (
+                            <>
+                                <div className="bg-gray-50 p-6 rounded-lg mb-6 w-64 flex flex-col items-center justify-center min-h-[256px]">
+                                    {connectionState.whatsappPairingCode ? (
+                                        <>
+                                            <span className="text-xs text-gray-500 mb-2">Your pairing code</span>
+                                            <span className="text-3xl font-mono font-bold tracking-widest text-gray-900">
+                                                {connectionState.whatsappPairingCode}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <form onSubmit={requestPairingCode} className="w-full flex flex-col gap-3">
+                                            <input
+                                                type="tel"
+                                                value={phoneInput}
+                                                onChange={(e) => setPhoneInput(e.target.value)}
+                                                placeholder="e.g. 447455978042"
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-center"
+                                            />
+                                            <button
+                                                type="submit"
+                                                className="w-full px-3 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800"
+                                            >
+                                                Get pairing code
+                                            </button>
+                                        </form>
+                                    )}
+                                </div>
+                                {connectionState.whatsappPairingError && (
+                                    <p className="text-red-500 text-center max-w-md mb-2">{connectionState.whatsappPairingError}</p>
+                                )}
+                                <p className="text-gray-600 text-center max-w-md">
+                                    Enter the WhatsApp account's number with country code, no + or spaces. Then on
+                                    that phone go to Settings {'>'} Linked Devices {'>'} Link a Device {'>'} Link with
+                                    phone number instead, and type in the code shown here.
+                                </p>
+                            </>
+                        )}
                     </>
                 )}
             </div>

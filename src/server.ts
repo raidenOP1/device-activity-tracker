@@ -37,6 +37,22 @@ let isSignalConnected = false;
 let signalAccountNumber: string | null = null;
 let globalProbeMethod: ProbeMethod = 'delete'; // Default to delete method
 let currentWhatsAppQr: string | null = null; // Store current QR code for new clients
+let pendingPairingNumber: string | null = null; // Phone number awaiting a pairing code
+let currentPairingCode: string | null = null; // Store current pairing code for new clients
+
+async function requestPairingCode(phoneNumber: string) {
+    try {
+        pendingPairingNumber = phoneNumber;
+        const code = await sock.requestPairingCode(phoneNumber);
+        currentPairingCode = code;
+        console.log(`Pairing code generated for ${phoneNumber}: ${code}`);
+        io.emit('pairing-code', code);
+    } catch (err: any) {
+        console.log('Failed to generate pairing code:', err?.message || err);
+        io.emit('pairing-code-error', { message: err?.message || 'Failed to generate pairing code' });
+        pendingPairingNumber = null;
+    }
+}
 
 // Platform type for contacts
 type Platform = 'whatsapp' | 'signal';
@@ -58,6 +74,12 @@ async function connectToWhatsApp() {
         printQRInTerminal: false,
     });
 
+    // If a pairing code was requested before this socket existed (e.g. reconnect),
+    // honor it once the socket is ready and not yet registered.
+    if (pendingPairingNumber && !state.creds.registered) {
+        requestPairingCode(pendingPairingNumber);
+    }
+
     sock.ev.on('connection.update', async (update: any) => {
         const { connection, lastDisconnect, qr } = update;
 
@@ -70,6 +92,8 @@ async function connectToWhatsApp() {
         if (connection === 'close') {
             isWhatsAppConnected = false;
             currentWhatsAppQr = null; // Clear QR on close
+            currentPairingCode = null;
+            pendingPairingNumber = null;
             const shouldReconnect = (lastDisconnect?.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut;
             console.log('connection closed, reconnecting ', shouldReconnect);
             if (shouldReconnect) {
@@ -78,6 +102,8 @@ async function connectToWhatsApp() {
         } else if (connection === 'open') {
             isWhatsAppConnected = true;
             currentWhatsAppQr = null; // Clear QR on successful connection
+            currentPairingCode = null;
+            pendingPairingNumber = null;
             console.log('opened connection');
             io.emit('connection-open');
         }
@@ -233,6 +259,25 @@ io.on('connection', (socket) => {
     if (currentWhatsAppQr) {
         socket.emit('qr', currentWhatsAppQr);
     }
+
+    // Send current WhatsApp pairing code if one was already generated
+    if (currentPairingCode) {
+        socket.emit('pairing-code', currentPairingCode);
+    }
+
+    // Handle request to link WhatsApp via phone number instead of QR
+    socket.on('request-pairing-code', async (phoneNumber: string) => {
+        if (isWhatsAppConnected) {
+            socket.emit('pairing-code-error', { message: 'WhatsApp is already connected' });
+            return;
+        }
+        const cleanNumber = (phoneNumber || '').replace(/\D/g, '');
+        if (!cleanNumber || cleanNumber.length < 8) {
+            socket.emit('pairing-code-error', { message: 'Enter a valid phone number with country code' });
+            return;
+        }
+        await requestPairingCode(cleanNumber);
+    });
 
     if (isWhatsAppConnected) {
         socket.emit('connection-open');
