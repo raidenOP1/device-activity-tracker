@@ -96,6 +96,8 @@ interface DeviceMetrics {
 export class WhatsAppTracker {
     private sock: WASocket;
     private targetJid: string;
+    private targetNumber: string; // base phone number, no device suffix or domain
+    private ownUserIds: Set<string> = new Set(); // this tracker's own account (to exclude from device list)
     private trackedJids: Set<string> = new Set(); // Multi-device support
     private isTracking: boolean = false;
     private deviceMetrics: Map<string, DeviceMetrics> = new Map();
@@ -106,8 +108,35 @@ export class WhatsAppTracker {
     private probeMethod: ProbeMethod = 'delete'; // Default to delete method
     public onUpdate?: (data: any) => void;
 
+    /**
+     * WhatsApp represents the same physical device under two different JID
+     * schemes (legacy phone-number JIDs like "123@s.whatsapp.net" and the
+     * newer privacy-preserving LID like "456@lid"). Both forms can show up
+     * for the same device with no device-index suffix, which previously
+     * caused the UI to report "2 devices" for what was really one phone.
+     * We canonicalize by device index alone (suffix after ":", or "0" for
+     * none) so both naming schemes fold into the same bucket, and exclude
+     * our own account's identity from ever being counted as a target device.
+     * @param jid Raw JID as received from Baileys (e.g. "123:0@s.whatsapp.net" or "456@lid")
+     * @returns A canonical per-device key, or null if this JID belongs to our own account
+     */
+    private canonicalDeviceKey(jid: string): string | null {
+        const userPart = jid.split('@')[0];
+        const [user, device] = userPart.split(':');
+        if (this.ownUserIds.has(user)) {
+            return null;
+        }
+        return device || '0';
+    }
+
     constructor(sock: WASocket, targetJid: string, debugMode: boolean = false) {
         this.sock = sock;
+        this.targetNumber = targetJid.split('@')[0].split(':')[0];
+        const ownId = (sock as any)?.user?.id as string | undefined;
+        const ownLid = (sock as any)?.user?.lid as string | undefined;
+        for (const id of [ownId, ownLid]) {
+            if (id) this.ownUserIds.add(id.split('@')[0].split(':')[0]);
+        }
         this.targetJid = targetJid;
         this.trackedJids.add(targetJid);
         trackerLogger.setDebugMode(debugMode);
@@ -251,7 +280,10 @@ export class WhatsAppTracker {
 
                         // Mark device as OFFLINE due to no response
                         if (result.key.remoteJid) {
-                            this.markDeviceOffline(result.key.remoteJid, elapsedTime);
+                            const deviceKey = this.canonicalDeviceKey(result.key.remoteJid);
+                            if (deviceKey !== null) {
+                                this.markDeviceOffline(deviceKey, elapsedTime);
+                            }
                         }
                     }
                 }, 10000); // 10 seconds timeout
@@ -310,7 +342,10 @@ export class WhatsAppTracker {
 
                         // Mark device as OFFLINE due to no response
                         if (result.key.remoteJid) {
-                            this.markDeviceOffline(result.key.remoteJid, elapsedTime);
+                            const deviceKey = this.canonicalDeviceKey(result.key.remoteJid);
+                            if (deviceKey !== null) {
+                                this.markDeviceOffline(deviceKey, elapsedTime);
+                            }
                         }
                     }
                 }, 10000); // 10 seconds timeout
@@ -383,7 +418,15 @@ export class WhatsAppTracker {
             }
 
             this.probeStartTimes.delete(msgId);
-            this.addMeasurementForDevice(fromJid, rtt);
+
+            const deviceKey = this.canonicalDeviceKey(fromJid);
+            if (deviceKey === null) {
+                // Receipt came from our own account's identity (PN/LID alias
+                // of ourselves), not the target — ignore it.
+                trackerLogger.debug(`[ACK PROCESS] Ignoring ack from own account JID: ${fromJid}`);
+                return;
+            }
+            this.addMeasurementForDevice(deviceKey, rtt);
         }
     }
 
@@ -551,9 +594,16 @@ export class WhatsAppTracker {
      * Send update to client with current tracking data
      */
     private sendUpdate() {
-        // Build devices array
-        const devices = Array.from(this.deviceMetrics.entries()).map(([jid, metrics]) => ({
-            jid,
+        // Build devices array. Map keys are now canonical device indices
+        // ("0" for the primary phone, "54" etc for a linked companion
+        // device) rather than raw JIDs, since the same physical device can
+        // appear under both a phone-number JID and a LID. We re-synthesize
+        // a jid-shaped string so the frontend's existing ":<n>@" device-id
+        // parsing keeps working unchanged.
+        const devices = Array.from(this.deviceMetrics.entries()).map(([deviceIndex, metrics]) => ({
+            jid: deviceIndex === '0'
+                ? `${this.targetNumber}@merged`
+                : `${this.targetNumber}:${deviceIndex}@merged`,
             state: metrics.state,
             rtt: metrics.lastRtt,
             avg: metrics.recentRtts.length > 0
@@ -567,7 +617,10 @@ export class WhatsAppTracker {
 
         const data = {
             devices,
-            deviceCount: this.trackedJids.size,
+            // Count distinct canonical devices actually observed, not raw
+            // JID variants (PN + LID forms of the same device used to be
+            // double-counted here).
+            deviceCount: this.deviceMetrics.size,
             presence: this.lastPresence,
             // Global stats for charts
             median: globalMedian,

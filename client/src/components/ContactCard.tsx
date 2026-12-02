@@ -47,11 +47,25 @@ export function ContactCard({
     platform = 'whatsapp'
 }: ContactCardProps) {
     const lastData = data[data.length - 1];
-    const currentStatus = devices.length > 0
-        ? (devices.find(d => d.state === 'OFFLINE')?.state ||
-            devices.find(d => d.state.includes('Online'))?.state ||
-            devices[0].state)
-        : 'Unknown';
+
+    // A WhatsApp account can have multiple linked devices (phone + WhatsApp
+    // Web/Desktop/tablet). The device id suffix on the JID (e.g. "123:54@lid")
+    // tells them apart: no suffix (or ":0") is the primary phone, anything
+    // else is a companion/linked session. We surface each one separately
+    // instead of collapsing them into a single ambiguous status.
+    const getDeviceId = (deviceJid: string): string => {
+        const match = deviceJid.match(/:(\d+)@/);
+        return match ? match[1] : '0';
+    };
+    const getDeviceLabel = (deviceJid: string): string => {
+        return getDeviceId(deviceJid) === '0' ? 'Primary (Phone)' : `Linked Device #${getDeviceId(deviceJid)}`;
+    };
+
+    const primaryDevice = devices.find(d => getDeviceId(d.jid) === '0');
+    // Headline status reflects the PRIMARY phone specifically, since that's
+    // usually what "is this person using their phone right now" means. Other
+    // linked devices (laptop/tablet) are shown below but don't override it.
+    const currentStatus = primaryDevice?.state || devices[0]?.state || 'Unknown';
 
     // Blur phone number in privacy mode
     const blurredNumber = privacyMode ? displayNumber.replace(/\d/g, '•') : displayNumber;
@@ -137,21 +151,33 @@ export function ContactCard({
                         {devices.length > 0 && (
                             <div className="w-full pt-4 border-t border-gray-100 mt-4">
                                 <h5 className="text-xs font-semibold text-gray-500 uppercase mb-2">Device States</h5>
+                                {devices.length > 1 && (
+                                    <p className="text-xs text-amber-600 mb-2">
+                                        Multiple linked devices detected — each can answer probes independently,
+                                        so the headline status reflects the primary phone only.
+                                    </p>
+                                )}
                                 <div className="space-y-1">
-                                    {devices.map((device, idx) => (
+                                    {devices
+                                        .slice()
+                                        .sort((a, b) => Number(getDeviceId(a.jid)) - Number(getDeviceId(b.jid)))
+                                        .map((device) => (
                                         <div key={device.jid} className="flex items-center justify-between text-sm py-1">
                                             <div className="flex items-center gap-2">
                                                 <Monitor size={14} className="text-gray-400" />
-                                                <span className="text-gray-600">Device {idx + 1}</span>
+                                                <span className="text-gray-600">{getDeviceLabel(device.jid)}</span>
                                             </div>
-                                            <span className={clsx(
-                                                "px-2 py-0.5 rounded text-xs font-medium",
-                                                device.state === 'OFFLINE' ? "bg-red-100 text-red-700" :
-                                                    device.state.includes('Online') ? "bg-green-100 text-green-700" :
-                                                        device.state === 'Standby' ? "bg-yellow-100 text-yellow-700" : "bg-gray-100 text-gray-700"
-                                            )}>
-                                                {device.state}
-                                            </span>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-xs text-gray-400">{device.rtt ? `${device.rtt.toFixed(0)}ms` : '-'}</span>
+                                                <span className={clsx(
+                                                    "px-2 py-0.5 rounded text-xs font-medium",
+                                                    device.state === 'OFFLINE' ? "bg-red-100 text-red-700" :
+                                                        device.state.includes('Online') ? "bg-green-100 text-green-700" :
+                                                            device.state === 'Standby' ? "bg-yellow-100 text-yellow-700" : "bg-gray-100 text-gray-700"
+                                                )}>
+                                                    {device.state}
+                                                </span>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
